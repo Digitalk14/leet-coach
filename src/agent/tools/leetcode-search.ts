@@ -19,7 +19,6 @@ const parseTests = (raw: string, paramCount: number): unknown[][] => {
     const test = lines.slice(i, i + paramCount).map(line => JSON.parse(line));
     tests.push(test);
   }
-  // твой код: бери по paramCount строк, каждую через JSON.parse
   return tests;
 };
 
@@ -68,6 +67,7 @@ export const leetcodeSearch = async (
       (s: { langSlug: string }) => s.langSlug === programmingLanguage,
     )?.code,
     functionName: meta.name,
+    params: meta.params.map((p) => p.name),
     tests,
   };
 };

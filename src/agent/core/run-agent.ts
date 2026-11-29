@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { propagateAttributes, startActiveObservation } from "@langfuse/tracing";
+import { formatTest } from "../../lib/format-test";
 import { runTests } from "../tools";
 import { executeTool, DecisionSchema, DecisionToolSchema } from "../utils";
 
@@ -18,6 +19,10 @@ export type Problem = {
   starterCode: string;
   functionName: string;
   tests: unknown[][];
+  difficulty: string;
+  description: string;
+  tags: string[];
+  params: string[];
 };
 
 export type Usage = {
@@ -85,7 +90,15 @@ Use only data from tools. If a tool returns nothing, respond with failed.`;
 
 const buildSystemPrompt = (problem?: Problem, code?: string) => {
   const state = problem
-    ? `Loaded problem: "${problem.title}" (function ${problem.functionName}, ${problem.tests.length} tests).`
+    ? [
+        `Loaded problem: "${problem.title}"`,
+        `Difficulty: ${problem.difficulty}`,
+        `Function: ${problem.functionName}`,
+        `Description:\n${problem.description}`,
+        `Test inputs (inputs only; expected outputs are in the description examples):\n${problem.tests
+          .map((args) => formatTest(args, problem.params))
+          .join("\n")}`,
+      ].join("\n")
     : "No problem loaded.";
   const codeState = code ? "User code is attached." : "No user code attached.";
   return `${BASE_PROMPT}\n\nCurrent state:\n${state}\n${codeState}`;
@@ -242,6 +255,10 @@ const runLoop = async ({
             starterCode: data.starterCode ?? "",
             functionName: data.functionName,
             tests: data.tests,
+            difficulty: data.difficulty ?? "",
+            description: data.description ?? "",
+            tags: data.tags ?? [],
+            params: data.params ?? [],
           };
         }
         onEvent?.({
