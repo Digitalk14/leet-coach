@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import type { AgentResult, Problem, TimelineStep, Usage } from "@/agent/core/run-agent";
 import { Markdown } from "@/components/markdown";
+import { ProblemPanel } from "@/components/problem-panel";
 import { Timeline } from "@/components/timeline";
 import { streamAgent } from "@/lib/stream-agent";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -266,6 +267,7 @@ export default function Home() {
               Submit solution
             </button>
           </div>
+          {problem ? <ProblemPanel problem={problem} /> : null}
           <textarea
             ref={editorRef}
             value={code}
