@@ -40,6 +40,7 @@ export default function Home() {
   const [messages, setMessages] = useState<Anthropic.MessageParam[]>([]);
   const [chat, setChat] = useState<ChatItem[]>([]);
   const [problem, setProblem] = useState<Problem | null>(null);
+  const [hintLevel, setHintLevel] = useState(0);
   const [liveSteps, setLiveSteps] = useState<LiveStep[]>([]);
   const sessionId = useRef("");
   const listRef = useRef<HTMLDivElement>(null);
@@ -60,6 +61,7 @@ export default function Home() {
   const applyResult = (result: AgentResult) => {
     setMessages(result.messages);
     if (result.problem) setProblem(result.problem);
+    setHintLevel(result.hintLevel);
     setChat((current) => [
       ...current,
       { role: "assistant", text: result.text, steps: result.steps, usage: result.usage },
@@ -82,6 +84,7 @@ export default function Home() {
           messages: next,
           code,
           problem: problem ?? undefined,
+          hintLevel,
           sessionId: ensureSessionId(),
         },
         (event) => {
@@ -150,7 +153,10 @@ export default function Home() {
     setInput("");
     const result = await sendMessage(trimmed);
     const p = result?.problem;
-    if (p && p.title !== knownTitle) setCode(p.starterCode ?? "");
+    if (p && p.title !== knownTitle) {
+      setCode(p.starterCode ?? "");
+      setHintLevel(0);
+    }
   };
 
   const handleCodeChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
@@ -267,6 +273,11 @@ export default function Home() {
               Submit solution
             </button>
           </div>
+          {hintLevel > 0 ? (
+            <div className="shrink-0 border-b border-zinc-200 px-4 py-1.5 text-xs text-zinc-500 dark:border-zinc-800">
+              Hint level: {hintLevel} / 3
+            </div>
+          ) : null}
           {problem ? <ProblemPanel problem={problem} /> : null}
           <textarea
             ref={editorRef}
