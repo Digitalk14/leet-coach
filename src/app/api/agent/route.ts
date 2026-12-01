@@ -1,7 +1,7 @@
 import { runAgent, type AgentEvent } from "@/agent/core/run-agent";
 
 export async function POST(req: Request) {
-  const { sessionId, messages, code, problem } = await req.json();
+  const { sessionId, messages, code, problem, hintLevel } = await req.json();
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream({
@@ -15,6 +15,7 @@ export async function POST(req: Request) {
           messages,
           code,
           problem,
+          hintLevel,
           onEvent: send,
         });
         send({ type: "done", result } as any);

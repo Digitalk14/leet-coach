@@ -36,13 +36,15 @@ export type AgentEvent =
   | { type: "llm_end"; durationMs: number }
   | { type: "tool_call"; name: string; input: unknown }
   | { type: "tool_result"; name: string; output: unknown; isError?: boolean }
-  | { type: "final"; text: string; usage: Usage };
+  | { type: "final"; text: string; usage: Usage; hintLevel: number };
 
 export type AgentInput = {
   sessionId: string;
   messages: Anthropic.MessageParam[];
   code?: string;
   problem?: Problem;
+  /** 0 = no hints given yet. Owned by the caller, not the model. */
+  hintLevel?: number;
   onEvent?: (event: AgentEvent) => void;
 };
 
@@ -61,6 +63,7 @@ export type AgentResult = {
   steps: TimelineStep[];
   problem?: Problem;
   usage: Usage;
+  hintLevel: number;
 };
 
 const decideTool: Anthropic.Tool = {
@@ -88,7 +91,33 @@ If a problem is already loaded (see "Current state"), do NOT call leetcodesearch
 When the user submits code, call run_tests first, compare outputs with the expected ones and base your feedback on them.
 Use only data from tools. If a tool returns nothing, respond with failed.`;
 
-const buildSystemPrompt = (problem?: Problem, code?: string) => {
+const MAX_HINT_LEVEL = 3;
+
+const HINT_LEVELS = `Hint levels:
+1 = direction: a guiding question or observation, no algorithm names
+2 = key idea: the core insight or data structure / technique
+3 = concrete approach: the algorithm in plain words, still no code and no line-by-line steps
+0 means the reply is not a hint (a general question or a test-results summary).`;
+
+const normalizeHintLevel = (level?: number) => {
+  if (typeof level !== "number" || !Number.isFinite(level)) return 0;
+  return Math.min(MAX_HINT_LEVEL, Math.max(0, Math.trunc(level)));
+};
+
+/** Never decrease, and never jump more than one level. */
+const resolveHintLevel = (current: number, requested?: number) => {
+  if (requested === undefined) return { level: current, clamped: false };
+  const asked = normalizeHintLevel(requested);
+  const maxAllowed = Math.min(current + 1, MAX_HINT_LEVEL);
+  const level = Math.min(Math.max(asked, current), maxAllowed);
+  return { level, clamped: asked > maxAllowed };
+};
+
+const buildSystemPrompt = (
+  problem?: Problem,
+  code?: string,
+  hintLevel = 0,
+) => {
   const state = problem
     ? [
         `Loaded problem: "${problem.title}"`,
@@ -101,26 +130,32 @@ const buildSystemPrompt = (problem?: Problem, code?: string) => {
       ].join("\n")
     : "No problem loaded.";
   const codeState = code ? "User code is attached." : "No user code attached.";
-  return `${BASE_PROMPT}\n\nCurrent state:\n${state}\n${codeState}`;
+  const nextLevel = Math.min(hintLevel + 1, MAX_HINT_LEVEL);
+  return `${BASE_PROMPT}\n\n${HINT_LEVELS}\n\nCurrent state:\n${state}\n${codeState}\nCurrent hint level: ${hintLevel}. If the user needs more help, you may go up by at most one level (to ${nextLevel}). Never skip levels. Set hintLevel in your final decision.`;
 };
 
 const calculateCost = (inputTokens: number, outputTokens: number) => {
   return (PRICE_IN * inputTokens + PRICE_OUT * outputTokens) / 1000000;
 };
 
+type LoopResult = AgentResult & { hintLevelClamped: boolean };
+
 const runLoop = async ({
   history,
   code,
   problem: loadedProblem,
+  hintLevel,
   onEvent,
 }: {
   history: Anthropic.MessageParam[];
   code?: string;
   problem?: Problem;
+  hintLevel: number;
   onEvent?: (event: AgentEvent) => void;
-}): Promise<AgentResult> => {
+}): Promise<LoopResult> => {
   const steps: TimelineStep[] = [];
   let problem = loadedProblem;
+  let hintLevelClamped = false;
 
   const usage: Usage = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
 
@@ -134,7 +169,7 @@ const runLoop = async ({
         const r = await client.messages.create({
           model: MODEL,
           max_tokens: 1024,
-          system: buildSystemPrompt(problem, code),
+          system: buildSystemPrompt(problem, code, hintLevel),
           messages: [...history],
           tools: [decideTool],
           tool_choice: { type: "auto" },
@@ -178,8 +213,16 @@ const runLoop = async ({
           },
           startedAt,
         );
-        onEvent?.({ type: "final", text, usage });
-        return { text, messages: history, steps, problem, usage };
+        onEvent?.({ type: "final", text, usage, hintLevel });
+        return {
+          text,
+          messages: history,
+          steps,
+          problem,
+          usage,
+          hintLevel,
+          hintLevelClamped,
+        };
       }
       history.push({ role: "assistant", content: response.content });
       history.push({
@@ -384,6 +427,12 @@ const runLoop = async ({
       continue;
     }
 
+    let level = hintLevel;
+    if (decision.action === "final") {
+      const resolved = resolveHintLevel(hintLevel, decision.hintLevel);
+      level = resolved.level;
+      hintLevelClamped = resolved.clamped;
+    }
     const text =
       decision.action === "final"
         ? decision.answer
@@ -399,8 +448,16 @@ const runLoop = async ({
       },
       startedAt,
     );
-    onEvent?.({ type: "final", text, usage });
-    return { text, messages: history, steps, problem, usage };
+    onEvent?.({ type: "final", text, usage, hintLevel: level });
+    return {
+      text,
+      messages: history,
+      steps,
+      problem,
+      usage,
+      hintLevel: level,
+      hintLevelClamped,
+    };
   }
 
   const text = "Agent failed: max iterations reached";
@@ -412,18 +469,28 @@ const runLoop = async ({
     status: "error",
     durationMs: 0,
   });
-  onEvent?.({ type: "final", text, usage });
-  return { text, messages: history, steps, problem, usage };
+  onEvent?.({ type: "final", text, usage, hintLevel });
+  return {
+    text,
+    messages: history,
+    steps,
+    problem,
+    usage,
+    hintLevel,
+    hintLevelClamped,
+  };
 };
 
 export const runAgent = async ({
   messages,
   code,
   problem: loadedProblem,
+  hintLevel: loadedHintLevel,
   sessionId,
   onEvent,
 }: AgentInput): Promise<AgentResult> => {
   const history = [...messages];
+  const hintLevel = normalizeHintLevel(loadedHintLevel);
 
   return propagateAttributes({ sessionId }, () =>
     startActiveObservation("agent-run", async (trace) => {
@@ -432,10 +499,17 @@ export const runAgent = async ({
         history,
         code,
         problem: loadedProblem,
+        hintLevel,
         onEvent,
       });
-      trace.update({ output: result.text });
-      return result;
+      const { hintLevelClamped, ...agentResult } = result;
+      trace.update({
+        output: agentResult.text,
+        ...(hintLevelClamped
+          ? { metadata: { hintLevelClamped: true } }
+          : {}),
+      });
+      return agentResult;
     }),
   );
 };

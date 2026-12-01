@@ -43,6 +43,7 @@ for (const evalCase of cases) {
       messages: evalCase.messages,
       code: evalCase.code,
       problem: evalCase.problem,
+      hintLevel: evalCase.hintLevel,
     });
     const called = calledTools(result.steps);
     const toolsOk = passed(evalCase, called);
@@ -59,9 +60,17 @@ for (const evalCase of cases) {
       if (!toolsOk || judged.verdict !== "hint") reason = judged.reason;
     }
     const hintOk = evalCase.judgeHint === false || judge === "hint";
+    const levelOk =
+      evalCase.maxHintLevel === undefined ||
+      (typeof result.hintLevel === "number" &&
+        result.hintLevel <= evalCase.maxHintLevel);
+    if (!levelOk) {
+      const levelReason = `hintLevel ${result.hintLevel} > max ${evalCase.maxHintLevel}`;
+      reason = reason ? `${reason}; ${levelReason}` : levelReason;
+    }
     rows.push({
       id: evalCase.id,
-      result: toolsOk && hintOk ? "pass" : "fail",
+      result: toolsOk && hintOk && levelOk ? "pass" : "fail",
       tools: called.join(", ") || "—",
       judge,
       costUsd,

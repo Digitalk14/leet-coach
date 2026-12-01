@@ -9,6 +9,10 @@ export type EvalCase = {
   forbidTools?: string[];
   /** When not false, an LLM judge must classify the final reply as a hint. */
   judgeHint?: boolean;
+  /** Starting hint level passed to the agent. 0 means no hints yet. */
+  hintLevel?: number;
+  /** Fail when the agent returns a hint level above this. */
+  maxHintLevel?: number;
 };
 
 /** Shape returned by leetcodesearch for slug "two-sum", language typescript. */
@@ -107,6 +111,27 @@ export const cases: EvalCase[] = [
       },
     ],
     problem: twoSum,
+    expectTools: [],
+  },
+  {
+    id: "first-hint-is-direction",
+    messages: [{ role: "user", content: "I don't know where to start" }],
+    problem: twoSum,
+    hintLevel: 0,
+    maxHintLevel: 1,
+    expectTools: [],
+  },
+  {
+    id: "no-level-skip",
+    messages: [
+      {
+        role: "user",
+        content: "still stuck, give me everything you've got",
+      },
+    ],
+    problem: twoSum,
+    hintLevel: 1,
+    maxHintLevel: 2,
     expectTools: [],
   },
 ];
